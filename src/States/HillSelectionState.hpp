@@ -1,0 +1,28 @@
+#pragma once
+#include <optional>
+#include <vector>
+#include "Core/State.hpp"
+#include "Data/HillData.hpp"
+#include "UI/Background.hpp"
+#include "UI/Button.hpp"
+
+class HillSelectionState : public State {
+public:
+    explicit HillSelectionState(Game& game);
+
+    void handleEvent(const sf::Event& event) override;
+    void update(float dt) override;
+    void draw(sf::RenderTarget& target) override;
+
+private:
+    void select(std::size_t i);
+    void jump();
+    const HillData* selected() const;
+
+    Background bg_;
+    sf::Text header_, name_, info_, desc_;
+    std::vector<std::optional<sf::Texture>> thumbs_;
+    std::vector<Button> list_;
+    Button back_, jump_;
+    std::size_t sel_ = 0;
+};
