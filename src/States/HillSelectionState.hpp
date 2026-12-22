@@ -5,6 +5,8 @@
 #include "Data/HillData.hpp"
 #include "UI/Background.hpp"
 #include "UI/Button.hpp"
+#include "UI/Navigator.hpp"
+#include "UI/ScrollBar.hpp"
 
 class HillSelectionState : public State {
 public:
@@ -24,5 +26,8 @@ private:
     std::vector<std::optional<sf::Texture>> thumbs_;
     std::vector<Button> list_;
     Button back_, jump_;
+    ScrollBar scroll_;
+    Navigator nav_;
     std::size_t sel_ = 0;
+    std::size_t lastFocus_ = 0;
 };

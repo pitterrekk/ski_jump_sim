@@ -3,6 +3,7 @@
 #include "Core/State.hpp"
 #include "UI/Background.hpp"
 #include "UI/Button.hpp"
+#include "UI/Navigator.hpp"
 
 class MainMenuState : public State {
 public:
@@ -16,5 +17,6 @@ private:
     Background bg_;
     sf::Text title1_, title2_;
     std::vector<Button> buttons_;
+    Navigator nav_;
     float age_ = 0.f;
 };

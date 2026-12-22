@@ -1,26 +1,29 @@
 #pragma once
-#include "Core/Game.hpp"
-#include "Core/Utf8.hpp"
+#include "Core/State.hpp"
 #include "Data/HillData.hpp"
+#include "Gameplay/HillProfile.hpp"
+#include "Gameplay/Jump.hpp"
 
-// Szkielet rozgrywki: tu wejdzie skok. Na razie tylko potwierdza wybraną skocznię.
+// Rozgrywka: widok z boku, kamera za skoczkiem. Cała mechanika siedzi w Jump, tu tylko wejście i rysowanie.
 class GameplayState : public State {
 public:
-    GameplayState(Game& game, const HillData& hill)
-        : State(game), hill_(hill), text_(game.font(), utf8(hill.name + "\nRozgrywka wkrótce - Esc: powrót"), 56)
-    {
-        text_.setPosition({140.f, 200.f});
-    }
+    GameplayState(Game& game, const HillData& hill);
+    ~GameplayState() override;
 
-    void handleEvent(const sf::Event& event) override
-    {
-        if (const auto* key = event.getIf<sf::Event::KeyPressed>())
-            if (key->code == sf::Keyboard::Key::Escape) game_.states().pop();
-    }
-
-    void draw(sf::RenderTarget& target) override { target.draw(text_); }
+    void handleEvent(const sf::Event& event) override;
+    void update(float dt) override;
+    void draw(sf::RenderTarget& target) override;
 
 private:
-    HillData hill_; // kopia: stan nie zależy od życia listy skoczni
-    sf::Text text_;
+    sf::Vector2f cameraTarget() const;
+    void drawWorld(sf::RenderTarget& t) const;
+    void drawJumper(sf::RenderTarget& t) const;
+    void drawHud(sf::RenderTarget& t) const;
+    void drawResult(sf::RenderTarget& t) const;
+
+    HillData hill_; // kopia: potrzebna do ponownego skoku
+    HillProfile profile_;
+    Jump jump_;
+    sf::VertexArray sky_, terrain_, ramp_, mountain_;
+    sf::Vector2f cam_;
 };

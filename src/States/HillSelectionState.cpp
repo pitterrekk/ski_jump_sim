@@ -1,4 +1,5 @@
 #include "States/HillSelectionState.hpp"
+#include <algorithm>
 #include <sstream>
 #include "Core/Game.hpp"
 #include "Core/Utf8.hpp"
@@ -8,6 +9,11 @@
 namespace {
 const sf::Color kIce{140, 210, 255}, kOrange{255, 140, 0};
 constexpr float kPhotoW = 880.f, kPhotoH = 495.f;
+// Lista pokazuje kRows wierszy; reszta skoczni jest pod suwakiem (kółko, strzałki, przeciąganie).
+constexpr std::size_t kRows = 9;
+constexpr float kListX = 140.f, kListY = 210.f, kPitch = 72.f;
+const sf::Vector2f kRowSize{560.f, 60.f};
+const sf::Vector2f kHidden{-1000.f, -1000.f}; // poza ekranem: mysz ich nie trafia
 
 // sf::Text nie zawija wierszy, więc łamiemy opis po słowach według szerokości.
 std::string wrap(const sf::Font& font, const std::string& text, unsigned size, float width)
@@ -30,12 +36,14 @@ std::string wrap(const sf::Font& font, const std::string& text, unsigned size, f
 HillSelectionState::HillSelectionState(Game& game)
     : State(game),
       bg_(false),
-      header_(game.font(), utf8("WYBÓR SKOCZNI"), 72),
-      name_(game.font(), "", 56),
+      header_(game.titleFont(), utf8("WYBÓR SKOCZNI"), 72),
+      name_(game.titleFont(), "", 56),
       info_(game.font(), "", 32),
       desc_(game.font(), "", 26),
       back_(game.font(), "WRÓĆ", {140.f, 900.f}, [this] { game_.states().pop(); }),
-      jump_(game.font(), "SKACZ", {900.f, 880.f}, [this] { jump(); })
+      jump_(game.font(), "SKACZ", {900.f, 880.f}, [this] { jump(); }),
+      scroll_({790.f, kListY}, static_cast<float>(kRows) * kPitch - 12.f),
+      nav_([this] { game_.states().pop(); })
 {
     header_.setPosition({130.f, 55.f});
     name_.setPosition({900.f, 640.f});
@@ -44,16 +52,18 @@ HillSelectionState::HillSelectionState(Game& game)
     desc_.setPosition({900.f, 775.f});
     desc_.setFillColor({200, 215, 235});
 
-    // shortcut: lista bez przewijania, mieści ok. 6 skoczni, przy większej liczbie dodać scroll
     const auto& hills = game.hills().hills();
     for (std::size_t i = 0; i < hills.size(); ++i) {
         std::optional<sf::Texture> tex;
         for (const char* file : {"thumbnail.jpg", "thumbnail.png"})
             if (!tex) tex = loadTexture(hills[i].dir / file);
         thumbs_.push_back(std::move(tex));
-        list_.emplace_back(game.font(), hills[i].name, sf::Vector2f(140.f, 260.f + 110.f * i),
-                           [this, i] { select(i); });
+        list_.emplace_back(game.font(), hills[i].name, kHidden, [this, i] { select(i); }, kRowSize);
     }
+    scroll_.setRange(hills.size(), kRows);
+    for (auto& b : list_) nav_.add(b); // po zakończeniu wypełniania wektora
+    nav_.add(jump_);
+    nav_.add(back_);
     if (!hills.empty()) select(0);
 }
 
@@ -80,22 +90,22 @@ void HillSelectionState::jump()
 
 void HillSelectionState::handleEvent(const sf::Event& event)
 {
-    if (const auto* m = event.getIf<sf::Event::MouseButtonPressed>(); m && m->button == sf::Mouse::Button::Left) {
-        for (const auto& b : list_) b.click();
-        back_.click();
-        jump_.click();
-    } else if (const auto* key = event.getIf<sf::Event::KeyPressed>(); key && key->code == sf::Keyboard::Key::Escape) {
-        game_.states().pop();
-    }
+    scroll_.handleEvent(event, game_.window());
+    nav_.handleEvent(event, game_.window());
 }
 
 void HillSelectionState::update(float dt)
 {
+    if (const std::size_t f = nav_.focused(); f != lastFocus_) { // klawiatura przewija listę do fokusu
+        lastFocus_ = f;
+        if (f < list_.size()) scroll_.ensureVisible(f);
+    }
+    for (std::size_t i = 0; i < list_.size(); ++i) {
+        const bool shown = i >= scroll_.top() && i < scroll_.top() + kRows;
+        list_[i].setPos(shown ? sf::Vector2f(kListX, kListY + kPitch * static_cast<float>(i - scroll_.top())) : kHidden);
+    }
     bg_.update(dt);
-    const auto mouse = game_.window().mapPixelToCoords(sf::Mouse::getPosition(game_.window()));
-    for (auto& b : list_) b.update(dt, mouse);
-    back_.update(dt, mouse);
-    jump_.update(dt, mouse);
+    nav_.update(dt);
 }
 
 void HillSelectionState::draw(sf::RenderTarget& t)
@@ -106,7 +116,9 @@ void HillSelectionState::draw(sf::RenderTarget& t)
     bar.setPosition({140.f, 150.f});
     bar.setFillColor(kOrange);
     t.draw(bar);
-    for (const auto& b : list_) t.draw(b);
+    const std::size_t end = std::min(list_.size(), scroll_.top() + kRows);
+    for (std::size_t i = scroll_.top(); i < end; ++i) t.draw(list_[i]);
+    t.draw(scroll_);
     t.draw(back_);
 
     if (!selected()) return;

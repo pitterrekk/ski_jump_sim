@@ -2,8 +2,8 @@
 #include <algorithm>
 #include <cstdint>
 #include "Core/Game.hpp"
-#include "States/ComingSoonState.hpp"
 #include "States/HillSelectionState.hpp"
+#include "States/SettingsState.hpp"
 
 namespace {
 const sf::Color kIce{140, 210, 255}, kOrange{255, 140, 0};
@@ -12,8 +12,8 @@ const sf::Color kIce{140, 210, 255}, kOrange{255, 140, 0};
 MainMenuState::MainMenuState(Game& game)
     : State(game),
       bg_(true),
-      title1_(game.font(), "SKOKI", 160),
-      title2_(game.font(), "NARCIARSKIE", 96)
+      title1_(game.titleFont(), "SKOKI", 160),
+      title2_(game.titleFont(), "NARCIARSKIE", 96)
 {
     title1_.setPosition({130.f, 80.f});
     title2_.setPosition({140.f, 265.f});
@@ -24,22 +24,18 @@ MainMenuState::MainMenuState(Game& game)
                               std::move(action));
     };
     add("GRAJ", [this] { game_.states().push(std::make_unique<HillSelectionState>(game_)); });
-    add("USTAWIENIA", [this] { game_.states().push(std::make_unique<ComingSoonState>(game_, "Ustawienia")); });
+    add("USTAWIENIA", [this] { game_.states().push(std::make_unique<SettingsState>(game_)); });
     add("WYJDŹ Z GRY", [this] { game_.states().pop(); });
+    for (auto& b : buttons_) nav_.add(b); // po zakończeniu wypełniania wektora: adresy się nie zmienią
 }
 
-void MainMenuState::handleEvent(const sf::Event& event)
-{
-    if (const auto* m = event.getIf<sf::Event::MouseButtonPressed>(); m && m->button == sf::Mouse::Button::Left)
-        for (const auto& b : buttons_) b.click();
-}
+void MainMenuState::handleEvent(const sf::Event& event) { nav_.handleEvent(event, game_.window()); }
 
 void MainMenuState::update(float dt)
 {
     age_ += dt;
     bg_.update(dt);
-    const auto mouse = game_.window().mapPixelToCoords(sf::Mouse::getPosition(game_.window()));
-    for (auto& b : buttons_) b.update(dt, mouse);
+    nav_.update(dt);
 }
 
 void MainMenuState::draw(sf::RenderTarget& t)
