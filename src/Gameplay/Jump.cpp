@@ -15,25 +15,61 @@ Jump::Jump(const HillProfile& hill, JumpParams p)
 {
 }
 
-void Jump::press()
+// Dwa przyciski liczą się jako "oba", jeśli drugi przyjdzie w ciągu chordWindow od pierwszego.
+// Czas naciśnięcia to chwila pierwszego przycisku, więc czekanie na drugi nie psuje wyczucia wybicia.
+void Jump::press(Button b)
+{
+    if (pending_) {
+        if (*pending_ != b && clock_ - pendingT_ <= p_.chordWindow) {
+            const float t = pendingT_;
+            pending_.reset();
+            resolve(Input::Both, t);
+            return;
+        }
+        flushPending(); // ten sam przycisk albo za późno: poprzednie naciśnięcie było pojedyncze
+    }
+    pending_ = b;
+    pendingT_ = clock_;
+}
+
+void Jump::flushPending()
+{
+    if (!pending_) return;
+    pending_.reset();
+    resolve(Input::Single, pendingT_);
+}
+
+void Jump::resolve(Input kind, float t)
 {
     switch (phase_) {
-    case Phase::Ready: phase_ = Phase::Inrun; break;
-    // pierwsze naciśnięcie decyduje; krótka blokada chroni przed podwójnym kliknięciem startu
-    case Phase::Inrun: if (!early_ && inrunTime_ > 0.3f) early_ = hill_.inrunLength() - s_; break;
-    case Phase::Flight: if (!tele_) tele_ = flightTime_; break;
+    case Phase::Ready: if (kind == Input::Both) phase_ = Phase::Inrun; break; // start: tylko oba przyciski
+    case Phase::Inrun: if (!takeoffPress_ && inrunTime_ > 0.3f) takeoffPress_ = Press{kind, t}; break;
+    case Phase::Flight:
+        // krótko po progu: spóźnione wybicie; później: pierwsze naciśnięcie to lądowanie
+        if (!takeoffPress_ && t <= takeoffClock_ + p_.timingLate / edgeSpeed_) {
+            takeoffPress_ = Press{kind, t};
+            applyTakeoff();
+        } else if (!landingPress_) {
+            landingPress_ = Press{kind, t};
+        }
+        break;
     case Phase::Landed: break;
     }
 }
 
-void Jump::setPitchInput(int dir) { input_ = std::clamp(dir, -1, 1); }
+void Jump::aim(float pixels)
+{
+    if (phase_ == Phase::Flight) pitch_ = std::clamp(pitch_ + pixels * p_.mouseSensitivity, -30.f, 70.f);
+}
 
 void Jump::update(float dt)
 {
     acc_ += dt;
     while (acc_ >= kStep) {
         acc_ -= kStep;
+        clock_ += kStep;
         step();
+        if (pending_ && clock_ - pendingT_ > p_.chordWindow) flushPending();
     }
 }
 
@@ -58,22 +94,37 @@ void Jump::stepInrun()
 
 void Jump::takeOff()
 {
-    q_ = 0.f;
-    if (early_ && *early_ <= p_.timingWindow) {
-        const float r = *early_ / p_.timingWindow;
-        q_ = 1.f - r * r;
-    }
+    edgeSpeed_ = v_;
+    takeoffClock_ = clock_;
     const float b = hill_.tableAngle();
-    const float impulse = p_.passiveImpulse + (p_.takeoffImpulse - p_.passiveImpulse) * q_;
-    vel_ = {v_ * std::cos(b) + impulse * std::sin(b), v_ * std::sin(b) - impulse * std::cos(b)};
+    vel_ = {v_ * std::cos(b) + p_.passiveImpulse * std::sin(b), v_ * std::sin(b) - p_.passiveImpulse * std::cos(b)};
     pos_ = {0.f, 0.f};
     phase_ = Phase::Flight;
+    if (takeoffPress_) applyTakeoff(); // wybicie rozstrzygnięte jeszcze na progu
+}
+
+float Jump::takeoffError() const
+{
+    return takeoffPress_ ? (takeoffClock_ - takeoffPress_->t) * edgeSpeed_ : 0.f;
+}
+
+// Jakość wybicia: 1 dokładnie na krawędzi progu, spada kwadratowo, po stronie "za późno" szybciej.
+// Jeden przycisk to złe wybicie: tylko bierny zjazd z progu.
+void Jump::applyTakeoff()
+{
+    if (takeoffPress_->kind != Input::Both) return;
+    const float e = takeoffError();
+    const float r = e / (e >= 0.f ? p_.timingEarly : p_.timingLate);
+    q_ = std::max(0.f, 1.f - r * r);
+    const float extra = (p_.takeoffImpulse - p_.passiveImpulse) * q_;
+    const float b = hill_.tableAngle();
+    vel_.x += extra * std::sin(b);
+    vel_.y -= extra * std::cos(b);
 }
 
 void Jump::stepFlight()
 {
     flightTime_ += kStep;
-    pitch_ = std::clamp(pitch_ + static_cast<float>(input_) * p_.pitchRate * kStep, -30.f, 70.f);
 
     // Kąt natarcia = kąt sylwetki + kąt toru lotu (w dół dodatni). Model płaskiej płyty: nośność sin2α, opór rośnie z sin²α.
     const float speed = std::hypot(vel_.x, vel_.y);
@@ -87,16 +138,19 @@ void Jump::stepFlight()
     pos_.y += vel_.y * kStep;
 
     const Surface s = hill_.surfaceAt(pos_.x);
-    if (flightTime_ > 0.15f && pos_.y >= s.y) land(s); // krótka karencja: tuż po progu poruszamy się po zboczu
+    if (pos_.y >= s.y) land(s);
 }
 
+// Bez żadnego naciśnięcia skoczek się przewraca. Pojedynczy przycisk w oknie czasu to telemark,
+// oba (albo pojedynczy za wcześnie) to zwykłe lądowanie.
 void Jump::land(const Surface& s)
 {
+    flushPending();
     const float c = std::cos(s.angle), sn = std::sin(s.angle);
     impact_ = std::max(0.f, vel_.y * c - vel_.x * sn); // prędkość normalna do zbocza
-    const bool tele = tele_ && flightTime_ - *tele_ <= p_.telemarkWindow;
-    const float limit = tele ? p_.maxImpactTelemark : p_.maxImpactTwoFooted;
-    outcome_ = impact_ > limit ? Outcome::Fall : (tele ? Outcome::Telemark : Outcome::NoTelemark);
+    const bool inTime = landingPress_ && clock_ - landingPress_->t <= p_.landingWindow;
+    if (!landingPress_ || impact_ > p_.maxImpact) outcome_ = Outcome::Fall;
+    else outcome_ = inTime && landingPress_->kind == Input::Single ? Outcome::Telemark : Outcome::Normal;
     distance_ = slideS_ = s.s;
     slideV_ = std::max(0.f, vel_.x * c + vel_.y * sn);
     pos_ = {s.x, s.y};

@@ -9,7 +9,7 @@
 
 namespace {
 constexpr float kScale = 18.f;        // pikseli na metr
-constexpr float kJumperScale = 1.5f; // skoczek rysowany większy niż w skali, żeby było go widać
+constexpr float kJumperScale = 2.8f;  // skoczek rysowany większy niż w skali, żeby było go widać
 constexpr float kViewW = 1920.f / kScale, kViewH = 1080.f / kScale;
 const sf::Color kSnow{238, 245, 252}, kSnowDeep{150, 180, 215};
 const sf::Color kRock{28, 44, 70}, kRockDeep{10, 20, 40}, kSteel{70, 86, 115};
@@ -27,6 +27,14 @@ sf::VertexArray strip(const std::vector<Point>& pts, std::size_t every, float dy
     return v;
 }
 
+// Odcinek rozbiegu od fromM do toM metrów przed krawędzią progu (fromM > toM).
+std::vector<Point> section(const std::vector<Point>& inrun, float fromM, float toM)
+{
+    const std::size_t last = inrun.size() - 1;
+    const auto idx = [&](float m) { return last - static_cast<std::size_t>(std::lround(m / HillProfile::kStep)); };
+    return {inrun.begin() + static_cast<std::ptrdiff_t>(idx(fromM)), inrun.begin() + static_cast<std::ptrdiff_t>(idx(toM)) + 1};
+}
+
 std::string fixed1(float v)
 {
     std::ostringstream o;
@@ -38,17 +46,20 @@ std::string meters(float d) { return fixed1(std::round(d * 2.f) / 2.f) + " m"; }
 
 std::pair<std::string, sf::Color> takeoffText(const Jump& j)
 {
-    if (!j.takeoffEarly()) return {"SPÓŹNIONE WYBICIE", kRed};
-    if (j.takeoffQuality() >= 0.95f) return {"IDEALNE WYBICIE", kGreen};
-    return {"WYBICIE ZA WCZEŚNIE O " + fixed1(*j.takeoffEarly()) + " m", kYellow};
+    if (j.takeoffInput() == Jump::Input::None) return {"BRAK WYBICIA", kRed};
+    if (j.takeoffInput() == Jump::Input::Single) return {"WYBICIE JEDNYM PRZYCISKIEM", kRed};
+    if (j.takeoffQuality() >= 0.9f) return {"IDEALNE WYBICIE", kGreen};
+    const float e = j.takeoffError();
+    return {std::string(e > 0.f ? "WYBICIE ZA WCZEŚNIE O " : "WYBICIE ZA PÓŹNO O ") + fixed1(std::abs(e)) + " m",
+            j.takeoffQuality() > 0.f ? kYellow : kRed};
 }
 
-std::pair<std::string, sf::Color> outcomeText(Jump::Outcome o)
+std::pair<std::string, sf::Color> outcomeText(const Jump& j)
 {
-    switch (o) {
+    switch (j.outcome()) {
     case Jump::Outcome::Telemark: return {"TELEMARK!", kGreen};
-    case Jump::Outcome::NoTelemark: return {"LĄDOWANIE BEZ TELEMARKU", kYellow};
-    default: return {"UPADEK", kRed};
+    case Jump::Outcome::Normal: return {"LĄDOWANIE", kYellow};
+    default: return {j.landingInput() == Jump::Input::None ? "UPADEK: BRAK LĄDOWANIA" : "UPADEK", kRed};
     }
 }
 } // namespace
@@ -58,19 +69,32 @@ GameplayState::GameplayState(Game& game, const HillData& hill)
       hill_(hill),
       profile_(static_cast<float>(hill.k), static_cast<float>(hill.hs)),
       jump_(profile_),
+      jumper_(JumperStyle::load("assets/jumper/style.json")),
       sky_(sf::PrimitiveType::TriangleStrip, 4),
       terrain_(strip(profile_.landing(), 4, 0.f, 300.f, kSnow, kSnowDeep)),
       ramp_(strip(profile_.inrun(), 2, -0.6f, 1.2f, kSteel, kSteel)),
-      mountain_(strip(profile_.inrun(), 2, 18.f, 400.f, kRock, kRockDeep))
+      mountain_(strip(profile_.inrun(), 2, 18.f, 400.f, kRock, kRockDeep)),
+      // strefa wybicia na progu: żółta = jeszcze coś daje, zielona = (prawie) idealne
+      zoneEarly_(strip(section(profile_.inrun(), jump_.params().timingEarly, 3.2f), 1, -1.3f, 0.5f, kYellow, kYellow)),
+      zoneGood_(strip(section(profile_.inrun(), 3.2f, 0.f), 1, -1.3f, 0.5f, kGreen, kGreen))
 {
-    game.window().setKeyRepeatEnabled(false); // przytrzymana spacja nie może liczyć się jako kolejne naciśnięcia
+    // mysz steruje sylwetką: kursor ukryty i uwięziony, kolejne klatki mierzą jego odchylenie od środka
+    sf::RenderWindow& w = game.window();
+    w.setMouseCursorVisible(false);
+    w.setMouseCursorGrabbed(true);
+    sf::Mouse::setPosition({static_cast<int>(w.getSize().x / 2), static_cast<int>(w.getSize().y / 2)}, w);
+
     const sf::Color top{8, 20, 48}, bottom{110, 160, 210};
-    sky_[0] = {{0.f, 0.f}, top};      sky_[1] = {{1920.f, 0.f}, top};
+    sky_[0] = {{0.f, 0.f}, top};       sky_[1] = {{1920.f, 0.f}, top};
     sky_[2] = {{0.f, 1080.f}, bottom}; sky_[3] = {{1920.f, 1080.f}, bottom};
     cam_ = cameraTarget();
 }
 
-GameplayState::~GameplayState() { game_.window().setKeyRepeatEnabled(true); }
+GameplayState::~GameplayState()
+{
+    game_.window().setMouseCursorGrabbed(false);
+    game_.window().setMouseCursorVisible(true);
+}
 
 sf::Vector2f GameplayState::cameraTarget() const
 {
@@ -80,21 +104,27 @@ sf::Vector2f GameplayState::cameraTarget() const
 
 void GameplayState::handleEvent(const sf::Event& event)
 {
-    const auto* key = event.getIf<sf::Event::KeyPressed>();
-    if (!key) return;
-    if (key->code == sf::Keyboard::Key::Escape) game_.states().pop();
-    else if (key->code == sf::Keyboard::Key::Space) jump_.press();
-    else if (key->code == sf::Keyboard::Key::Enter && jump_.finished())
-        game_.states().replace(std::make_unique<GameplayState>(game_, hill_));
+    if (const auto* m = event.getIf<sf::Event::MouseButtonPressed>()) {
+        if (m->button == sf::Mouse::Button::Left) jump_.press(Jump::Button::Left);
+        else if (m->button == sf::Mouse::Button::Right) jump_.press(Jump::Button::Right);
+    } else if (const auto* key = event.getIf<sf::Event::KeyPressed>()) {
+        if (key->code == sf::Keyboard::Key::Escape) game_.states().pop();
+        else if (key->code == sf::Keyboard::Key::Enter && jump_.finished())
+            game_.states().replace(std::make_unique<GameplayState>(game_, hill_));
+    }
 }
 
 void GameplayState::update(float dt)
 {
     dt = std::min(dt, 0.05f); // po przeciągnięciu okna nie przeskakujemy dużego kroku
-    using Key = sf::Keyboard::Key;
-    const auto held = [](Key a, Key b) { return sf::Keyboard::isKeyPressed(a) || sf::Keyboard::isKeyPressed(b); };
-    jump_.setPitchInput((held(Key::Up, Key::W) ? 1 : 0) - (held(Key::Down, Key::S) ? 1 : 0));
+    sf::RenderWindow& w = game_.window();
+    if (w.hasFocus()) {
+        const sf::Vector2i center(static_cast<int>(w.getSize().x / 2), static_cast<int>(w.getSize().y / 2));
+        jump_.aim(static_cast<float>(std::clamp(sf::Mouse::getPosition(w).y - center.y, -80, 80)));
+        sf::Mouse::setPosition(center, w);
+    }
     jump_.update(dt);
+    jumper_.update(jump_, dt);
     cam_ += (cameraTarget() - cam_) * std::min(1.f, 8.f * dt);
 }
 
@@ -108,7 +138,7 @@ void GameplayState::draw(sf::RenderTarget& t)
     world.setSize({kViewW, kViewH});
     t.setView(world);
     drawWorld(t);
-    drawJumper(t);
+    jumper_.draw(t, {jump_.position().x, jump_.position().y}, jump_.bodyAngle(), kJumperScale);
 
     t.setView(ui);
     drawHud(t);
@@ -126,8 +156,10 @@ void GameplayState::drawWorld(sf::RenderTarget& t) const
         t.draw(post);
     }
     t.draw(ramp_);
+    t.draw(zoneEarly_);
+    t.draw(zoneGood_);
 
-    sf::ConvexShape block(4); // konstrukcja pod progiem
+    sf::ConvexShape block(4); // wieża progu: jej ściana nad zeskokiem pokazuje, że skoczek startuje z podwyższenia
     block.setPoint(0, {-6.5f, -0.6f});
     block.setPoint(1, {0.f, 0.6f});
     block.setPoint(2, {0.f, 20.f});
@@ -161,41 +193,6 @@ void GameplayState::drawWorld(sf::RenderTarget& t) const
     }
 }
 
-void GameplayState::drawJumper(sf::RenderTarget& t) const
-{
-    const Point p = jump_.position();
-    const float a = jump_.bodyAngle();
-    const sf::Vector2f foot{p.x, p.y};
-    const sf::Vector2f dir{std::cos(a), std::sin(a)}, up{std::sin(a), -std::cos(a)}; // wzdłuż nart, prostopadle w górę
-
-    const auto rect = [&](sf::Vector2f center, sf::Vector2f size, float angle, sf::Color c) {
-        sf::RectangleShape r(size);
-        r.setOrigin(size / 2.f);
-        r.setPosition(center);
-        r.setRotation(sf::radians(angle));
-        r.setFillColor(c);
-        t.draw(r);
-    };
-    const auto head = [&](sf::Vector2f center) {
-        sf::CircleShape h(0.22f * kJumperScale);
-        h.setOrigin({0.22f * kJumperScale, 0.22f * kJumperScale});
-        h.setPosition(center);
-        h.setFillColor({255, 220, 190});
-        t.draw(h);
-    };
-
-    const float k = kJumperScale;
-    rect(foot + up * (0.08f * k), {2.6f * k, 0.14f * k}, a, {235, 242, 250}); // narty
-    const bool standing = jump_.phase() == Jump::Phase::Landed && jump_.outcome() != Jump::Outcome::Fall;
-    if (standing) {
-        rect(foot + sf::Vector2f(0.f, -0.8f * k), {0.45f * k, 1.3f * k}, 0.f, {255, 140, 0});
-        head(foot + sf::Vector2f(0.f, -1.7f * k));
-    } else { // rozbieg, lot i upadek: tułów równolegle do nart
-        rect(foot + up * (0.55f * k) - dir * (0.1f * k), {1.5f * k, 0.45f * k}, a, {255, 140, 0});
-        head(foot + up * (0.6f * k) + dir * (0.85f * k));
-    }
-}
-
 void GameplayState::drawHud(sf::RenderTarget& t) const
 {
     const auto text = [&](const std::string& s, unsigned size, sf::Vector2f pos, sf::Color c, bool center = false,
@@ -225,19 +222,20 @@ void GameplayState::drawHud(sf::RenderTarget& t) const
              sf::Color::White);
 
     if (ph == Jump::Phase::Ready) {
-        text("SPACJA: START", 60, {960.f, 880.f}, sf::Color::White, true, true);
-        text("Wybicie: Spacja tuż przed progiem   |   Lot: W/S sylwetka   |   Lądowanie: Spacja tuż przed zetknięciem",
+        text("OBA PRZYCISKI MYSZY: START", 60, {960.f, 880.f}, sf::Color::White, true, true);
+        text("Wybicie: oba przyciski na końcu progu   |   Lot: ruch myszy   |   Lądowanie: jeden przycisk = telemark, oba = zwykłe",
              26, {960.f, 960.f}, kIce, true);
     } else if (ph == Jump::Phase::Inrun) {
         text("DO PROGU", 28, {960.f, 40.f}, kIce, true);
         text(std::to_string(static_cast<int>(jump_.distanceToEdge())) + " m", 96, {960.f, 70.f}, sf::Color::White,
              true, true);
-        text("SPACJA: WYBICIE", 44, {960.f, 920.f}, sf::Color::White, true, true);
+        text("OBA PRZYCISKI: WYBICIE (zielona strefa na progu)", 44, {960.f, 920.f}, sf::Color::White, true, true);
     } else if (ph == Jump::Phase::Flight) {
         text("WYSOKOŚĆ  " + fixed1(std::max(0.f, jump_.heightAboveGround())) + " m", 34, {60.f, 140.f}, sf::Color::White);
         text("ODLEGŁOŚĆ  " + meters(jump_.currentDistance()), 34, {60.f, 190.f}, sf::Color::White);
-        text("W/S: SYLWETKA      SPACJA: TELEMARK TUŻ PRZED LĄDOWANIEM", 30, {960.f, 990.f}, sf::Color::White, true);
-        if (jump_.flightTime() < 3.f) {
+        text("RUCH MYSZY: SYLWETKA      LPM lub PPM: TELEMARK      OBA: LĄDOWANIE", 30, {960.f, 990.f},
+             sf::Color::White, true);
+        if (jump_.flightTime() > 0.35f && jump_.flightTime() < 3.5f) { // dopiero po oknie spóźnionego wybicia
             const auto [s, c] = takeoffText(jump_);
             text(s, 56, {960.f, 130.f}, c, true, true);
         }
@@ -261,7 +259,7 @@ void GameplayState::drawHud(sf::RenderTarget& t) const
         text("KĄT", 26, {x - 4.f, y0 - 76.f}, kIce);
         text(std::to_string(static_cast<int>(jump_.attackAngle())) + "°", 30, {x - 4.f, y0 - 42.f}, sf::Color::White);
     } else if (!jump_.finished()) { // po zakończeniu wynik pokazuje panel
-        const auto [s, c] = outcomeText(jump_.outcome());
+        const auto [s, c] = outcomeText(jump_);
         text(s, 80, {960.f, 110.f}, c, true, true);
     }
 }
@@ -284,7 +282,7 @@ void GameplayState::drawResult(sf::RenderTarget& t) const
         tx.setPosition({960.f, y});
         t.draw(tx);
     };
-    const auto [outcome, oc] = outcomeText(jump_.outcome());
+    const auto [outcome, oc] = outcomeText(jump_);
     const auto [timing, tc] = takeoffText(jump_);
     text(hill_.name, 40, 320.f, kIce);
     text(meters(jump_.currentDistance()), 130, 380.f, sf::Color::White, true);

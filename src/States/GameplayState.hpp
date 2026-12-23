@@ -3,8 +3,9 @@
 #include "Data/HillData.hpp"
 #include "Gameplay/HillProfile.hpp"
 #include "Gameplay/Jump.hpp"
+#include "Render/JumperRenderer.hpp"
 
-// Rozgrywka: widok z boku, kamera za skoczkiem. Cała mechanika siedzi w Jump, tu tylko wejście i rysowanie.
+// Rozgrywka: widok z boku, kamera za skoczkiem, sterowanie myszą. Cała mechanika siedzi w Jump.
 class GameplayState : public State {
 public:
     GameplayState(Game& game, const HillData& hill);
@@ -17,13 +18,13 @@ public:
 private:
     sf::Vector2f cameraTarget() const;
     void drawWorld(sf::RenderTarget& t) const;
-    void drawJumper(sf::RenderTarget& t) const;
     void drawHud(sf::RenderTarget& t) const;
     void drawResult(sf::RenderTarget& t) const;
 
     HillData hill_; // kopia: potrzebna do ponownego skoku
     HillProfile profile_;
     Jump jump_;
-    sf::VertexArray sky_, terrain_, ramp_, mountain_;
+    JumperRenderer jumper_;
+    sf::VertexArray sky_, terrain_, ramp_, mountain_, zoneEarly_, zoneGood_;
     sf::Vector2f cam_;
 };
