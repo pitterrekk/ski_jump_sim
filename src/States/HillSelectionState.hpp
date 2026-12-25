@@ -20,6 +20,8 @@ private:
     void select(std::size_t i);
     void jump();
     const HillData* selected() const;
+    // sf::Text nie zawija wierszy, więc łamiemy opis po słowach według szerokości.
+    static std::string wrap(const sf::Font& font, const std::string& text, unsigned size, float width);
 
     Background bg_;
     sf::Text header_, name_, info_, desc_;

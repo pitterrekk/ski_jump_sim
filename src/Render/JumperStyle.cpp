@@ -1,19 +1,8 @@
 #include "Render/JumperStyle.hpp"
-#include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
-
-namespace {
-bool parseHex(const std::string& text, sf::Color& out)
-{
-    const std::string h = !text.empty() && text[0] == '#' ? text.substr(1) : text;
-    if (h.size() != 6 || h.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) return false;
-    const unsigned long v = std::stoul(h, nullptr, 16);
-    out = sf::Color(static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v));
-    return true;
-}
-} // namespace
+#include "Core/HexColor.hpp"
 
 JumperStyle JumperStyle::load(const std::filesystem::path& file)
 {
@@ -23,10 +12,10 @@ JumperStyle JumperStyle::load(const std::filesystem::path& file)
     try {
         const auto j = nlohmann::json::parse(in);
         const auto read = [&](const char* key, sf::Color& c) {
-            if (j.contains(key) && !parseHex(j.at(key).get<std::string>(), c))
-                std::cerr << file << ": zły kolor w polu \"" << key << "\" (oczekiwane #RRGGBB)\n";
+            if (!j.contains(key)) return;
+            if (const auto rgb = HexColor::parse(j.at(key).get<std::string>())) c = HexColor::toColor(*rgb);
+            else std::cerr << file << ": zły kolor w polu \"" << key << "\" (oczekiwane #RRGGBB)\n";
         };
-        read("suit", s.suit);
         read("suitAccent", s.suitAccent);
         read("helmet", s.helmet);
         read("goggles", s.goggles);

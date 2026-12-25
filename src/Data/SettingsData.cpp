@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include "Core/HexColor.hpp"
 
 namespace fs = std::filesystem;
 
@@ -18,6 +19,10 @@ SettingsData SettingsData::load(const fs::path& file)
         const unsigned w = j.value("width", 0u), h = j.value("height", 0u);
         for (std::size_t i = 0; i < std::size(kResolutions); ++i)
             if (kResolutions[i].w == w && kResolutions[i].h == h) s.resolution = i;
+        if (j.contains("suitColor")) {
+            if (const auto rgb = HexColor::parse(j.at("suitColor").get<std::string>())) s.suitColor = *rgb;
+            else std::cerr << file << ": zły kolor w polu \"suitColor\" (oczekiwane #RRGGBB)\n";
+        }
     } catch (const nlohmann::json::exception& e) {
         std::cerr << file << ": " << e.what() << '\n';
         return SettingsData{};
@@ -35,6 +40,8 @@ void SettingsData::save(const fs::path& file) const
         return;
     }
     const Resolution r = current();
-    out << nlohmann::json{{"volume", volume}, {"fullscreen", fullscreen}, {"width", r.w}, {"height", r.h}}.dump(4)
+    out << nlohmann::json{{"volume", volume},   {"fullscreen", fullscreen},
+                          {"width", r.w},       {"height", r.h},
+                          {"suitColor", HexColor::format(suitColor)}}.dump(4)
         << '\n';
 }

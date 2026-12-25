@@ -15,8 +15,10 @@ constexpr float kListX = 140.f, kListY = 210.f, kPitch = 72.f;
 const sf::Vector2f kRowSize{560.f, 60.f};
 const sf::Vector2f kHidden{-1000.f, -1000.f}; // poza ekranem: mysz ich nie trafia
 
+} // namespace
+
 // sf::Text nie zawija wierszy, więc łamiemy opis po słowach według szerokości.
-std::string wrap(const sf::Font& font, const std::string& text, unsigned size, float width)
+std::string HillSelectionState::wrap(const sf::Font& font, const std::string& text, unsigned size, float width)
 {
     std::string out, line;
     std::istringstream words(text);
@@ -31,7 +33,6 @@ std::string wrap(const sf::Font& font, const std::string& text, unsigned size, f
     }
     return out + line;
 }
-} // namespace
 
 HillSelectionState::HillSelectionState(Game& game)
     : State(game),

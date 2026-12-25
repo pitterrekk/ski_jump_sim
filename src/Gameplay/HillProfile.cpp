@@ -1,19 +1,21 @@
 #include "Gameplay/HillProfile.hpp"
 #include <algorithm>
 #include <cmath>
+#include "Core/Angle.hpp"
 
 namespace {
 constexpr float kStep = HillProfile::kStep;
-constexpr float kPi = 3.14159265f;
 constexpr float kTable = 6.5f, kTransition = 24.5f; // długość progu i krzywej przejściowej rozbiegu (m)
-constexpr float kTableAngle = 10.5f * kPi / 180.f;
-constexpr float kInrunAngle = 35.f * kPi / 180.f;
-constexpr float kLandingAngle = 36.f * kPi / 180.f;
-constexpr float kTableHeight = 4.f; // próg stoi na podwyższeniu: zeskok zaczyna się 4 m niżej
-
-float smooth(float t) { t = std::clamp(t, 0.f, 1.f); return t * t * (3.f - 2.f * t); }
-float lerp(float a, float b, float t) { return a + (b - a) * t; }
+constexpr float kTableAngle = Angle::rad(10.5f);
+constexpr float kInrunAngle = Angle::rad(35.f);
+constexpr float kLandingAngle = Angle::rad(36.f);
 } // namespace
+
+float HillProfile::smooth(float t)
+{
+    t = std::clamp(t, 0.f, 1.f);
+    return t * t * (3.f - 2.f * t);
+}
 
 HillProfile::HillProfile(float k, float hs) : k_(k), hs_(hs)
 {
@@ -31,7 +33,7 @@ HillProfile::HillProfile(float k, float hs) : k_(k), hs_(hs)
 
     // Zeskok: nachylenie rośnie od progu do ~36°, trzyma się do HS, potem łagodnie schodzi do płaskiego wybiegu.
     const float steepEnd = 0.40f * k, flatStart = hs, flatEnd = hs + 0.30f * hs;
-    Point q{0.f, kTableHeight};
+    Point q{0.f, kTableHeight}; // zeskok zaczyna się pod progiem: skoczek leci wyraźnie nad nim
     for (float s = 0.f; s <= flatEnd + 150.f; s += kStep) {
         float a = 0.f;
         if (s < steepEnd) a = lerp(kTableAngle, kLandingAngle, smooth(s / steepEnd));
@@ -45,19 +47,6 @@ HillProfile::HillProfile(float k, float hs) : k_(k), hs_(hs)
 }
 
 float HillProfile::tableAngle() const { return kTableAngle; }
-float HillProfile::tableHeight() const { return kTableHeight; }
-
-float HillProfile::inrunAngle(float s) const
-{
-    const Point a = inrunPoint(s - 0.5f), b = inrunPoint(s + 0.5f);
-    return std::atan2(b.y - a.y, b.x - a.x);
-}
-
-std::vector<Point> HillProfile::inrunTail(float meters) const
-{
-    const std::size_t n = std::min(inrun_.size(), static_cast<std::size_t>(meters / kStep) + 1);
-    return {inrun_.end() - static_cast<std::ptrdiff_t>(n), inrun_.end()};
-}
 
 Point HillProfile::inrunPoint(float s) const
 {

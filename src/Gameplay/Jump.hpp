@@ -7,8 +7,10 @@ struct JumpParams {
     float inrunSpeed = 24.5f;     // m/s na progu
     float takeoffImpulse = 5.2f;  // m/s prostopadle do progu przy idealnym wybiciu
     float passiveImpulse = 2.0f;  // m/s bez wybicia (zsunięcie z progu)
-    float timingEarly = 10.f;     // m przed progiem, w których wybicie jeszcze coś daje
-    float timingLate = 5.f;       // m za progiem (ok. 0,2 s): spóźnione wybicie, słabsze
+    float goodEarly = 4.f;        // m przed progiem: do tej odległości wybicie jest idealne (zielona strefa)
+    float goodLate = 1.f;         // m za progiem, do której wybicie nadal jest idealne
+    float timingEarly = 10.f;     // m przed progiem, w których wybicie jeszcze coś daje (żółta strefa)
+    float timingLate = 5.f;       // m za progiem (ok. 0,2 s): spóźnione wybicie, coraz słabsze
     float chordWindow = 0.15f;    // s na drugi przycisk, żeby naciśnięcie liczyło się jako "oba"
     float gravity = 9.81f;
     float aero = 0.006f;          // ρ·A/(2m): nośność i opór rosną z kwadratem prędkości

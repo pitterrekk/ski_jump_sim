@@ -1,12 +1,10 @@
 #include "Gameplay/Jump.hpp"
 #include <algorithm>
 #include <cmath>
+#include "Core/Angle.hpp"
 
 namespace {
 constexpr float kStep = 1.f / 120.f; // stały krok fizyki: wynik nie zależy od FPS
-constexpr float kPi = 3.14159265f;
-float rad(float deg) { return deg * kPi / 180.f; }
-float deg(float r) { return r * 180.f / kPi; }
 } // namespace
 
 Jump::Jump(const HillProfile& hill, JumpParams p)
@@ -108,13 +106,21 @@ float Jump::takeoffError() const
     return takeoffPress_ ? (takeoffClock_ - takeoffPress_->t) * edgeSpeed_ : 0.f;
 }
 
-// Jakość wybicia: 1 dokładnie na krawędzi progu, spada kwadratowo, po stronie "za późno" szybciej.
-// Jeden przycisk to złe wybicie: tylko bierny zjazd z progu.
+// Jakość wybicia: 1 w całej zielonej strefie (goodEarly przed progiem do goodLate za nim), poza nią spada
+// kwadratowo do zera na granicy timingEarly / timingLate. Jeden przycisk to złe wybicie: tylko bierny zjazd z progu.
 void Jump::applyTakeoff()
 {
     if (takeoffPress_->kind != Input::Both) return;
     const float e = takeoffError();
-    const float r = e / (e >= 0.f ? p_.timingEarly : p_.timingLate);
+    float outside = 0.f, span = 1.f;
+    if (e > p_.goodEarly) {
+        outside = e - p_.goodEarly;
+        span = p_.timingEarly - p_.goodEarly;
+    } else if (e < -p_.goodLate) {
+        outside = -e - p_.goodLate;
+        span = p_.timingLate - p_.goodLate;
+    }
+    const float r = outside / span;
     q_ = std::max(0.f, 1.f - r * r);
     const float extra = (p_.takeoffImpulse - p_.passiveImpulse) * q_;
     const float b = hill_.tableAngle();
@@ -128,8 +134,8 @@ void Jump::stepFlight()
 
     // Kąt natarcia = kąt sylwetki + kąt toru lotu (w dół dodatni). Model płaskiej płyty: nośność sin2α, opór rośnie z sin²α.
     const float speed = std::hypot(vel_.x, vel_.y);
-    const float a = std::clamp(rad(pitch_) + std::atan2(vel_.y, vel_.x), -kPi / 2.f, kPi / 2.f);
-    attack_ = deg(a);
+    const float a = std::clamp(Angle::rad(pitch_) + std::atan2(vel_.y, vel_.x), -Angle::kPi / 2.f, Angle::kPi / 2.f);
+    attack_ = Angle::deg(a);
     const float lift = p_.aero * std::sin(2.f * a) * speed;
     const float drag = p_.aero * (p_.dragBase + 2.f * std::sin(a) * std::sin(a)) * speed;
     vel_.x += (-drag * vel_.x + lift * vel_.y) * kStep;
@@ -170,7 +176,7 @@ void Jump::stepLanded()
 float Jump::bodyAngle() const
 {
     switch (phase_) {
-    case Phase::Flight: return -rad(pitch_); // narty czubkami w górę dla dodatniego kąta
+    case Phase::Flight: return -Angle::rad(pitch_); // narty czubkami w górę dla dodatniego kąta
     case Phase::Landed: return hill_.surfaceAt(pos_.x).angle;
     default: {
         const Point a = hill_.inrunPoint(s_ - 0.5f), b = hill_.inrunPoint(s_ + 0.5f);

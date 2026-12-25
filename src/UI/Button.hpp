@@ -6,7 +6,7 @@
 class Button : public Widget {
 public:
     Button(const sf::Font& font, const std::string& label, sf::Vector2f pos, std::function<void()> onClick,
-           sf::Vector2f size = ui::kSize);
+           sf::Vector2f size = UiStyle::kSize);
 
     void update(float dt) override;
     void activate() override { onClick_(); }
